@@ -12,59 +12,37 @@ import OSLog
 
 struct BulkInstallProgressView: View {
     var app: AppInfoPresentable
-    @StateObject var viewModel = InstallerStatusViewModel()
-    
-    @AppStorage("Feather.installationMethod") private var _installationMethod: Int = 0
-    @AppStorage("Feather.serverMethod") private var _serverMethod: Int = 1
-    @StateObject var installer: ServerInstaller
-    @State private var _isWebviewPresenting = false
+    @StateObject var viewModel: InstallerStatusViewModel
+
     @State private var progressTask: Task<Void, Never>?
     /// 安装结束后要删掉的临时工作目录
     @State private var _archiveWorkDirectory: URL?
-    
+
     init(app: AppInfoPresentable) {
         self.app = app
-        let method = UserDefaults.standard.integer(forKey: "Feather.installationMethod")
-        let viewModel = InstallerStatusViewModel(isIdevice: method == 1)
+        let viewModel = InstallerStatusViewModel(isIdevice: InstallSettings.kind == .native)
         self._viewModel = StateObject(wrappedValue: viewModel)
-        self._installer = StateObject(wrappedValue: try! ServerInstaller(app: app, viewModel: viewModel))
     }
-    
+
     var body: some View {
         VStack {
             InstallProgressView(app: app, viewModel: viewModel)
         }
-        .sheet(isPresented: $_isWebviewPresenting) {
-            SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
-        }
         .onReceive(viewModel.$status) { newStatus in
-            if case .ready = newStatus {
-                if _serverMethod == 0 {
-                    UIApplication.shared.open(URL(string: installer.iTunesLink)!)
-                } else if _serverMethod == 1 {
-                    _isWebviewPresenting = true
-                }
-            }
-            
             if case .installing = newStatus {
-                if progressTask == nil {
+                if progressTask == nil, let bundleID = app.identifier {
                     progressTask = startInstallProgressPolling(
-                        bundleID: app.identifier!,
+                        bundleID: bundleID,
                         viewModel: viewModel
                     )
                 }
             }
-            
-            if case .sendingPayload = newStatus, _serverMethod == 1 {
-                _isWebviewPresenting = false
-            }
-            
+
             switch newStatus {
             case .completed, .broken(_):
                 progressTask?.cancel()
                 progressTask = nil
                 BackgroundAudioManager.shared.stop()
-                // 安装结束后本地安装服务器不再读包，清掉临时目录。
                 if let directory = _archiveWorkDirectory {
                     try? FileManager.default.removeItem(at: directory)
                     _archiveWorkDirectory = nil
@@ -83,7 +61,7 @@ struct BulkInstallProgressView: View {
             BackgroundAudioManager.shared.stop()
         }
     }
-    
+
     private func _install() {
         Task.detached {
             let handler = await ArchiveHandler(app: app, viewModel: viewModel)
@@ -94,43 +72,65 @@ struct BulkInstallProgressView: View {
                 let workDirectory = handler.workDirectory
                 await MainActor.run { _archiveWorkDirectory = workDirectory }
 
-                if await _installationMethod == 0 {
-                    await MainActor.run {
-                        installer.packageUrl = packageUrl
-                        viewModel.status = .ready
-                    }
-                    
-                    if case .installing = await viewModel.status {
-                        let task = await startInstallProgressPolling(
-                            bundleID: app.identifier!,
-                            viewModel: viewModel
-                        )
+                let kind = InstallSettings.kind
+                let name = app.name ?? ""
+                let bundleID = app.identifier ?? ""
+                let version = app.version ?? ""
 
-                        await MainActor.run {
-                            progressTask = task
+                if kind == .native {
+                    await MainActor.run { viewModel.status = .sendingManifest }
+                    _ = try await NativeInstaller.install(package: packageUrl, bundleID: bundleID) { phase in
+                        Task { @MainActor in
+                            switch phase {
+                            case .connecting:
+                                viewModel.status = .sendingManifest
+                            case .uploading(let fraction):
+                                viewModel.uploadProgress = fraction
+                            case .installing(let fraction):
+                                viewModel.installProgress = fraction
+                            }
                         }
                     }
-                } else if await _installationMethod == 1 {
-                    let proxy = await InstallationProxy(viewModel: viewModel)
-                    try await proxy.install(at: packageUrl, suspend: app.identifier == Bundle.main.bundleIdentifier!)
-                    // 直接安装已结束，包不再被读取，清掉临时目录。
                     handler.clean()
+                    await MainActor.run {
+                        viewModel.installProgress = 1
+                        viewModel.status = .completed(.success(()))
+                    }
+                    return
                 }
 
+                await MainActor.run { viewModel.status = .sendingManifest }
+                let url: URL
+                switch kind {
+                case .automatic:
+                    url = try await InstallationService.shared.automaticInstallURL(name: name, bundleID: bundleID, version: version, file: packageUrl)
+                case .localCertificate:
+                    url = try await InstallationService.shared.localInstallURL(name: name, bundleID: bundleID, version: version, file: packageUrl)
+                case .proxy:
+                    url = try await InstallationService.shared.proxyInstallURL(name: name, bundleID: bundleID, version: version, file: packageUrl, plistServer: InstallSettings.proxyManifestServer)
+                case .native:
+                    throw ToolError.message("unreachable")
+                }
+
+                let opened = await UIApplication.shared.open(url)
+                if !opened {
+                    throw ToolError.message(String.localized("无法打开安装链接。"))
+                }
+                await MainActor.run { viewModel.status = .installing }
             } catch {
                 handler.clean()
                 await MainActor.run {
+                    viewModel.status = .broken(error)
                     HeartbeatManager.shared.start(true)
                 }
             }
         }
     }
-    
+
     private func startInstallProgressPolling(
         bundleID: String,
         viewModel: InstallerStatusViewModel
     ) -> Task<Void, Never> {
-
         Task.detached(priority: .background) {
             var hasStarted = false
 
@@ -155,7 +155,6 @@ struct BulkInstallProgressView: View {
                     await MainActor.run {
                         viewModel.installProgress = 1.0
                         viewModel.status = .completed(.success(()))
-                        print(viewModel.installProgress)
                     }
                     break
                 }

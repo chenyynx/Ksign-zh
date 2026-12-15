@@ -5,7 +5,9 @@ TMP := $(TMPDIR)/$(NAME)
 STAGE := $(TMP)/stage
 APP := $(TMP)/Build/Products/Release-$(PLATFORM)
 
-.PHONY: all clean $(SCHEMES)
+NATIVE_FLAGS := -Wl,-force_load,$(CURDIR)/NativeInstall/build/libksign_native.a -Wl,-export_dynamic -lresolv -liconv
+
+.PHONY: all clean $(SCHEMES) native
 
 all: $(SCHEMES)
 
@@ -13,6 +15,9 @@ clean:
 	rm -rf "$(TMP)"
 	rm -rf packages
 	rm -rf Payload
+
+native:
+	bash scripts/build_native_install.sh
 
 deps:
 	rm -rf deps || true
@@ -27,7 +32,7 @@ deps:
 	rm -f deps/pack.json
 	echo "--- bundled TLS material:" && head -1 deps/server.crt && grep -c BEGIN deps/server.crt && head -1 deps/server.pem && cat deps/commonName.txt
 
-$(SCHEMES): deps
+$(SCHEMES): deps native
 	xcodebuild \
 	    -project Ksign.xcodeproj \
 	    -scheme "$@" \
@@ -36,6 +41,7 @@ $(SCHEMES): deps
 	    -sdk $(PLATFORM) \
 	    -derivedDataPath $(TMP) \
 	    -skipPackagePluginValidation \
+	    OTHER_LDFLAGS="$(NATIVE_FLAGS)" \
 	    CODE_SIGNING_ALLOWED=NO \
 	    ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO
 
