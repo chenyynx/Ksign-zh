@@ -3,7 +3,8 @@
 //  Ksign
 //
 //  安装设置：一键安装 / 原生安装 / 本机证书 / 代理服务。
-//  布局参考 iPadn 的安装设置页（顶部胶囊分段 + 圆角卡片）。
+//  与其他设置页统一使用 NBList + 系统分组列表；每种方式顶部是状态卡，
+//  下面按「第 1 步 / 第 2 步…」引导，做完的步骤打勾，前置没完成的步骤锁住。
 //
 
 import SwiftUI
@@ -16,186 +17,313 @@ struct InstallationView: View {
     @State private var _kind: InstallMethodKind = InstallSettings.kind
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                _methodPicker()
-                switch _kind {
-                case .automatic:
-                    AutomaticInstallSection()
-                case .native:
-                    NativeInstallSection()
-                case .localCertificate:
-                    LocalCertificateSection()
-                case .proxy:
-                    ProxyServiceSection()
+        NBList("安装设置") {
+            Section {
+                Picker("安装方式", selection: $_kind) {
+                    ForEach(InstallMethodKind.allCases) { kind in
+                        Text(kind.title).tag(kind)
+                    }
                 }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("选中的方式会用于之后的所有安装。")
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
-        }
-        .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("安装设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .animation(.easeInOut(duration: 0.22), value: _kind)
-    }
 
-    // MARK: 顶部胶囊分段
-
-    private func _methodPicker() -> some View {
-        HStack(spacing: 2) {
-            ForEach(InstallMethodKind.allCases) { kind in
-                Button {
-                    guard _kind != kind else { return }
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    InstallSettings.kind = kind
-                    _kind = kind
-                } label: {
-                    Text(kind.title)
-                        .font(.system(size: 14.5, weight: _kind == kind ? .semibold : .medium))
-                        .foregroundStyle(_kind == kind ? Color.primary : Color.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.78)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background {
-                            if _kind == kind {
-                                Capsule(style: .continuous)
-                                    .fill(Color(UIColor.systemBackground))
-                                    .shadow(color: .black.opacity(0.09), radius: 7, y: 2)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(_kind == kind ? .isSelected : [])
+            switch _kind {
+            case .automatic:
+                AutomaticInstallSection()
+            case .native:
+                NativeInstallSection()
+            case .localCertificate:
+                LocalCertificateSection()
+            case .proxy:
+                ProxyServiceSection()
             }
         }
-        .padding(4)
-        .background(Capsule(style: .continuous).fill(Color(UIColor.secondarySystemGroupedBackground)))
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.05), lineWidth: 1))
+        .onChange(of: _kind) { kind in
+            UISelectionFeedbackGenerator().selectionChanged()
+            InstallSettings.kind = kind
+        }
     }
 }
 
 // MARK: - 通用组件
 
-struct InstallCard<Content: View>: View {
-    let content: Content
+/// 状态级别：决定状态卡和徽标的颜色。
+enum InstallReadiness {
+    case ready
+    case pending
+    case problem
+    case checking
 
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            content
+    var color: Color {
+        switch self {
+        case .ready: return .green
+        case .pending: return .orange
+        case .problem: return .red
+        case .checking: return .secondary
         }
-        .background(Color(UIColor.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    var symbol: String {
+        switch self {
+        case .ready: return "checkmark.circle.fill"
+        case .pending: return "exclamationmark.circle.fill"
+        case .problem: return "xmark.circle.fill"
+        case .checking: return "ellipsis.circle.fill"
+        }
     }
 }
 
-struct InstallRowDivider: View {
+/// 每种安装方式顶部的状态卡：图标、名称、一句话说明、当前状态、特点。
+struct InstallStatusHeader: View {
+    let kind: InstallMethodKind
+    let summary: String
+    let status: String
+    let readiness: InstallReadiness
+    var progress: (done: Int, total: Int)? = nil
+    var features: [String] = []
+
     var body: some View {
-        Divider()
-            .padding(.leading, 58)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: kind.icon)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 46, height: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.accentColor.gradient)
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(kind.title)
+                        .font(.headline)
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 6) {
+                if readiness == .checking {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: readiness.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                Text(status)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let progress {
+                    Text("\(progress.done)/\(progress.total)")
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                }
+            }
+            .foregroundStyle(readiness.color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(readiness.color.opacity(0.12))
+            )
+
+            if let progress, progress.total > 0 {
+                ProgressView(value: Double(progress.done), total: Double(progress.total))
+                    .tint(readiness.color)
+            }
+
+            if !features.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(features, id: \.self) { feature in
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                            Text(feature)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 6)
     }
 }
 
-struct InstallRow: View {
-    var icon: String
-    var iconColor: Color = .accentColor
-    var title: String
+/// 一步操作所处的状态。
+enum InstallStepState {
+    case todo
+    case done
+    case locked
+}
+
+/// 带序号的引导步骤行：未完成显示序号，完成显示对勾，前置没完成时锁住。
+struct InstallStepRow: View {
+    let index: Int
+    let title: String
     var subtitle: String? = nil
+    var state: InstallStepState = .todo
     var trailing: String? = nil
-    var trailingColor: Color? = nil
-    var destructive: Bool = false
+    var trailingColor: Color = .secondary
     var spinner: Bool = false
-    var showsChevron: Bool = false
-    var disabled: Bool = false
     var action: (() -> Void)? = nil
 
     var body: some View {
-        if let action {
+        if let action, state != .locked {
             Button(action: action) { label }
-                .buttonStyle(.plain)
-                .disabled(disabled || spinner)
+                .disabled(spinner)
         } else {
             label
         }
     }
 
     private var label: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill((destructive ? Color.red : iconColor).opacity(disabled ? 0.06 : 0.13))
-                    .frame(width: 30, height: 30)
-                if spinner {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else {
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle((destructive ? Color.red : iconColor).opacity(disabled ? 0.4 : 1))
-                }
-            }
+        HStack(alignment: .center, spacing: 12) {
+            _badge
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 16))
-                    .foregroundStyle(destructive ? Color.red : Color.primary)
+                    .foregroundStyle(state == .locked ? Color.secondary : (action != nil ? Color.accentColor : Color.primary))
                 if let subtitle {
                     Text(subtitle)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .opacity(disabled ? 0.45 : 1)
             Spacer(minLength: 8)
-            if let trailing {
+            if spinner {
+                ProgressView()
+            } else if let trailing {
                 Text(trailing)
-                    .font(.system(size: 15))
-                    .foregroundStyle(trailingColor ?? .secondary)
-            }
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.subheadline)
+                    .foregroundStyle(trailingColor)
+                    .lineLimit(1)
+            } else if state == .locked {
+                Image(systemName: "lock.fill")
+                    .font(.footnote)
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
     }
-}
 
-struct InstallSectionFooter: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .lineSpacing(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
+    @ViewBuilder
+    private var _badge: some View {
+        ZStack {
+            Circle()
+                .fill(state == .done ? Color.green : (state == .locked ? Color.secondary.opacity(0.15) : Color.accentColor.opacity(0.15)))
+                .frame(width: 26, height: 26)
+            if state == .done {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+            } else {
+                Text("\(index)")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(state == .locked ? Color.secondary : Color.accentColor)
+            }
+        }
     }
 }
 
-struct InstallSectionTitle: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
+/// 普通操作行（系统列表风格：图标 + 文字，可带转圈和右侧文字）。
+struct InstallActionRow: View {
+    let title: String
+    let systemImage: String
+    var role: ButtonRole? = nil
+    var trailing: String? = nil
+    var spinner: Bool = false
+    let action: () -> Void
 
     var body: some View {
-        Text(text)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
+        Button(role: role, action: action) {
+            HStack {
+                Label(title, systemImage: systemImage)
+                Spacer(minLength: 8)
+                if spinner {
+                    ProgressView()
+                } else if let trailing {
+                    Text(trailing)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .disabled(spinner)
+    }
+}
+
+/// 一次检查的结果，直接显示在列表里，不再只靠弹窗。
+enum InstallCheckResult: Equatable {
+    case none
+    case checking
+    case ok(String)
+    case failed(String)
+}
+
+struct InstallCheckResultRow: View {
+    let result: InstallCheckResult
+
+    var body: some View {
+        switch result {
+        case .none:
+            EmptyView()
+        case .checking:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("正在检查…").foregroundStyle(.secondary)
+            }
+        case .ok(let text):
+            Label {
+                Text(text)
+            } icon: {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+        case .failed(let text):
+            Label {
+                Text(text)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+/// 可复制的一行值（域名、地址）。
+struct InstallCopyRow: View {
+    let title: String
+    let value: String
+    @State private var _copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = value
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            withAnimation { _copied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation { _copied = false } }
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text(value)
+                        .font(.system(.subheadline, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: _copied ? "checkmark" : "doc.on.doc")
+                    .foregroundStyle(_copied ? Color.green : Color.accentColor)
+            }
+        }
     }
 }
 
@@ -219,27 +347,43 @@ private struct AutomaticInstallSection: View {
     @ObservedObject private var _probe = InstallServerProbe.shared
     @State private var _pendingProbe: DispatchWorkItem?
     @State private var _selected: String = InstallServer.effectiveBase
-    @State private var _message: String?
 
-    private var serverHost: String {
-        URL(string: InstallServer.effectiveBase)?.host ?? InstallServer.effectiveBase
+    private func host(_ base: String) -> String {
+        URL(string: base)?.host ?? base
+    }
+
+    private var _status: (String, InstallReadiness) {
+        switch _probe.states[_selected] {
+        case .some(.ok(let ms)):
+            return ("可以使用 · \(host(_selected)) · \(ms) ms", .ready)
+        case .some(.failed):
+            let anyOK = InstallServer.candidates.contains {
+                if case .some(.ok) = _probe.states[$0] { return true }
+                return false
+            }
+            return (anyOK ? "当前服务器不可用，请换一台" : "清单服务都连不上，请检查网络", .problem)
+        case .some(.probing):
+            return ("正在测速…", .checking)
+        case .none:
+            return (_probe.isProbing ? "正在测速…" : "可以使用 · \(host(_selected))", _probe.isProbing ? .checking : .ready)
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            InstallSectionTitle("一键安装（推荐）")
-
-            InstallCard {
-                InstallRow(icon: "checkmark.seal.fill", iconColor: .green, title: "无需描述文件或证书")
-                InstallRowDivider()
-                InstallRow(icon: "iphone", iconColor: .blue, title: "安装包不会离开这台设备")
+        Group {
+            Section {
+                InstallStatusHeader(
+                    kind: .automatic,
+                    summary: "推荐。不用证书、不用配对，联网就能装。",
+                    status: _status.0,
+                    readiness: _status.1,
+                    features: ["无需描述文件或证书", "安装包只在本机传输，不会上传"]
+                )
+            } footer: {
+                Text("安装完成前请勿退出 Ksign。")
             }
 
-            InstallSectionFooter("安装时需要联网。安装完成前请勿退出 Ksign。使用代理工具时，请为 \(serverHost) 添加直连（DIRECT）规则。")
-
-            InstallSectionTitle("清单服务")
-
-            InstallCard {
+            NBSection("清单服务") {
                 ForEach(InstallServer.candidates, id: \.self) { base in
                     Button {
                         guard InstallServer.effectiveBase != base else { return }
@@ -248,76 +392,56 @@ private struct AutomaticInstallSection: View {
                         _selected = InstallServer.effectiveBase
                     } label: {
                         HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.13))
-                                    .frame(width: 30, height: 30)
-                                Image(systemName: "server.rack")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Color.accentColor)
-                            }
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .opacity(_selected == base ? 1 : 0)
+                                .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(URL(string: base)?.host ?? base)
-                                    .font(.system(size: 16))
+                                Text(host(base))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Text(base)
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
                             Spacer(minLength: 8)
                             _latencyBadge(for: base)
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 18))
-                                .foregroundStyle(Color.accentColor)
-                                .opacity(InstallServer.effectiveBase == base ? 1 : 0)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    InstallRowDivider()
                 }
 
                 HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.13))
-                            .frame(width: 30, height: 30)
-                        Image(systemName: "link")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    TextField("自定义服务地址", text: $_customBase)
-                        .font(.system(size: 15))
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                    TextField("自定义服务地址（https://）", text: $_customBase)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
 
+                InstallActionRow(title: "重新测速", systemImage: "arrow.clockwise", spinner: _probe.isProbing) {
+                    _probe.probe()
+                }
+            } footer: {
                 if !InstallServer.isCustomInputValid {
                     Text("地址无效：请填写以 https:// 开头的完整地址。")
-                        .font(.caption)
                         .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 56)
-                        .padding(.bottom, 10)
-                }
-
-                InstallRowDivider()
-
-                InstallRow(icon: "arrow.clockwise", iconColor: .blue, title: "重新测速", spinner: _probe.isProbing) {
-                    _probe.probe()
+                } else {
+                    Text("打开此页会自动测速并使用延迟最低的一台，也可以手动选。")
                 }
             }
 
-            InstallSectionFooter("打开此页会自动测速，使用延迟最低的一台。当前使用：\(InstallServer.effectiveBase)")
+            NBSection("使用代理工具时") {
+                InstallCopyRow(title: "为这个域名添加直连（DIRECT）规则", value: host(_selected))
+            } footer: {
+                Text("否则代理可能拦截安装请求，导致一直「正在等待」。")
+            }
         }
         .onAppear {
             _selected = InstallServer.effectiveBase
@@ -325,11 +449,16 @@ private struct AutomaticInstallSection: View {
         }
         .onChange(of: _customBase) { _ in
             _pendingProbe?.cancel()
-            let work = DispatchWorkItem { _probe.probe() }
+            let work = DispatchWorkItem {
+                _probe.probe()
+                _selected = InstallServer.effectiveBase
+            }
             _pendingProbe = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
         }
-        .installMessageAlert($_message)
+        .onChange(of: _probe.isProbing) { probing in
+            if !probing { _selected = InstallServer.effectiveBase }
+        }
     }
 
     @ViewBuilder
@@ -337,18 +466,22 @@ private struct AutomaticInstallSection: View {
         switch _probe.states[base] {
         case .none:
             Text("—")
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
         case .some(.probing):
             ProgressView()
-                .controlSize(.small)
         case .some(.ok(let milliseconds)):
-            Text("\(milliseconds) ms")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.green)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(milliseconds < 150 ? Color.green : (milliseconds < 400 ? Color.orange : Color.red))
+                    .frame(width: 7, height: 7)
+                Text("\(milliseconds) ms")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         case .some(.failed):
             Text("不可用")
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.red)
         }
     }
@@ -359,7 +492,7 @@ private struct AutomaticInstallSection: View {
 private struct NativeInstallSection: View {
     @State private var _hasPairingFile = NativeInstaller.hasPairingFile
     @State private var _working = false
-    @State private var _checking = false
+    @State private var _connection: InstallCheckResult = .none
     @State private var _message: String?
     @State private var _showPairingSheet = false
     @State private var _showImporter = false
@@ -371,49 +504,97 @@ private struct NativeInstallSection: View {
         ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
             && NativeInstaller.pairingIsAvailable
     }
+    private var _connected: Bool {
+        if case .ok = _connection { return true }
+        return false
+    }
+
+    private var _status: (String, InstallReadiness, Int) {
+        if !supported { return ("当前系统版本不支持原生安装", .problem, 0) }
+        if !_hasPairingFile { return ("还差 2 步：配对、连接", .pending, 0) }
+        switch _connection {
+        case .ok: return ("可以使用", .ready, 2)
+        case .checking: return ("正在检查连接…", .checking, 1)
+        case .failed: return ("连接失败，见第 2 步", .problem, 1)
+        case .none: return ("还差 1 步：检查连接", .pending, 1)
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            InstallSectionTitle("原生安装")
+        Group {
+            Section {
+                InstallStatusHeader(
+                    kind: .native,
+                    summary: "通过系统自带的安装服务安装，效果和用电脑装一样。",
+                    status: _status.0,
+                    readiness: _status.1,
+                    progress: supported ? (done: _status.2, total: 2) : nil,
+                    features: ["App Store 能识别并更新装好的应用", "可直接覆盖 App Store 版本，数据保留"]
+                )
+            }
 
-            InstallCard {
-                InstallRow(icon: "checkmark.seal.fill", iconColor: .green, title: "App Store 能识别并更新安装的应用")
-                InstallRowDivider()
-                InstallRow(icon: "arrow.triangle.2.circlepath", iconColor: .blue, title: "可以直接覆盖 App Store 安装的应用，数据保留")
-                InstallRowDivider()
-                InstallRow(icon: "doc.badge.key", iconColor: .indigo, title: "配对文件",
-                           trailing: _hasPairingFile ? "已导入" : "未导入",
-                           trailingColor: _hasPairingFile ? .green : .secondary)
-                InstallRowDivider()
-                InstallRow(icon: "iphone.and.arrow.forward", iconColor: .purple,
-                           title: _hasPairingFile ? "重新配对" : "在本机配对",
-                           subtitle: canPairOnDevice ? "在「设置 › 隐私与安全性 › 开发者模式」中与 Ksign 配对" : "需要 iOS 27 及以上系统；也可以导入电脑生成的配对文件",
-                           disabled: !canPairOnDevice) {
-                    _showPairingSheet = true
+            NBSection("第 1 步 · 配对") {
+                if _hasPairingFile {
+                    InstallStepRow(index: 1, title: "已配对", subtitle: "配对文件已保存在本机", state: .done)
+                    InstallActionRow(title: "重新配对", systemImage: "iphone.and.arrow.forward") {
+                        _showPairingSheet = true
+                    }
+                    .disabled(!canPairOnDevice)
+                    InstallActionRow(title: "更换配对文件", systemImage: "square.and.arrow.down", spinner: _working) {
+                        _showImporter = true
+                    }
+                } else {
+                    InstallStepRow(
+                        index: 1,
+                        title: "在本机配对",
+                        subtitle: canPairOnDevice ? "按提示在「开发者模式」里输入配对码" : "需要 iOS 27 及以上；可以改用下面的配对文件",
+                        state: canPairOnDevice ? .todo : .locked
+                    ) {
+                        _showPairingSheet = true
+                    }
+                    InstallActionRow(title: "导入电脑生成的配对文件", systemImage: "square.and.arrow.down", spinner: _working) {
+                        _showImporter = true
+                    }
                 }
-                InstallRowDivider()
-                InstallRow(icon: "square.and.arrow.down", iconColor: .blue, title: "导入配对文件", disabled: _working) {
-                    _showImporter = true
-                }
-                InstallRowDivider()
-                InstallRow(icon: "antenna.radiowaves.left.and.right", iconColor: .blue, title: "检查连接",
-                           spinner: _checking, disabled: !supported || !_hasPairingFile) {
-                    checkConnection()
-                }
-                InstallRowDivider()
-                InstallRow(icon: "trash", iconColor: .red, title: "移除配对文件", destructive: true,
-                           disabled: !_hasPairingFile || _working) {
-                    _showRemoveConfirm = true
+            } footer: {
+                if !_hasPairingFile {
+                    Text("在「设置 › 隐私与安全性」里看不到「开发者模式」时，需要先开启它并重启设备。")
                 }
             }
 
-            InstallSectionFooter("通过系统自带的安装服务安装，效果与用电脑安装相同。\n1. 点按「在本机配对」，然后打开「设置 › 隐私与安全性 › 开发者模式」，点按「与 Ksign 配对」，输入 Ksign 显示的配对码。看不到开发者模式时，需要先在该页面开启并重启设备。\n2. 安装前打开 LocalDevVPN 并点按连接，或使用已配置好环回路由的代理工具。\n修改锁屏密码、系统还原后需要重新配对。安装包不会离开这台设备。")
+            NBSection("第 2 步 · 连接") {
+                InstallStepRow(
+                    index: 2,
+                    title: _connected ? "连接正常" : "检查连接",
+                    subtitle: _hasPairingFile ? "先在 LocalDevVPN 中点按「连接」" : "完成第 1 步后可用",
+                    state: _connected ? .done : (_hasPairingFile && supported ? .todo : .locked),
+                    spinner: _connection == .checking
+                ) {
+                    checkConnection()
+                }
+                if case .failed = _connection {
+                    InstallCheckResultRow(result: _connection)
+                }
+            } footer: {
+                Text("也可以使用已配置好环回路由的代理工具代替 LocalDevVPN。")
+            }
+
+            if _hasPairingFile {
+                Section {
+                    InstallActionRow(title: "移除配对文件", systemImage: "trash", role: .destructive) {
+                        _showRemoveConfirm = true
+                    }
+                    .disabled(_working)
+                } footer: {
+                    Text("修改锁屏密码或还原系统后需要重新配对。安装包不会离开这台设备。")
+                }
+            }
         }
         .onAppear { _hasPairingFile = NativeInstaller.hasPairingFile }
         .sheet(isPresented: $_showPairingSheet) {
             NativePairingSheet(session: _pairing) {
                 _hasPairingFile = NativeInstaller.hasPairingFile
-                _message = String.localized("配对完成。安装前请在 LocalDevVPN 中连接，可以点按「检查连接」确认。")
+                _connection = .none
             }
             .presentationDetents([.medium, .large])
         }
@@ -425,7 +606,7 @@ private struct NativeInstallSection: View {
                 do {
                     try NativeInstaller.removePairingFile()
                     _hasPairingFile = NativeInstaller.hasPairingFile
-                    _message = String.localized("配对文件已移除。")
+                    _connection = .none
                 } catch { _message = error.localizedDescription }
             }
             Button("取消", role: .cancel) {}
@@ -449,7 +630,7 @@ private struct NativeInstallSection: View {
                 }
                 try NativeInstaller.importPairingFile(try Data(contentsOf: url))
                 _hasPairingFile = NativeInstaller.hasPairingFile
-                _message = String.localized("配对文件已导入。请在 LocalDevVPN 中连接后点按「检查连接」。")
+                _connection = .none
             } catch {
                 _message = error.localizedDescription
             }
@@ -457,16 +638,17 @@ private struct NativeInstallSection: View {
     }
 
     private func checkConnection() {
-        guard !_checking else { return }
-        _checking = true
+        guard _connection != .checking else { return }
+        _connection = .checking
         Task {
-            defer { _checking = false }
             do {
                 let bundleID = Bundle.main.bundleIdentifier ?? "com.ksign.app"
                 _ = try await NativeInstaller.lookup(bundleID: bundleID)
-                _message = String.localized("连接正常，可以安装。")
+                _connection = .ok(String.localized("连接正常，可以安装。"))
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
-                _message = error.localizedDescription
+                _connection = .failed(error.localizedDescription)
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }
     }
@@ -478,6 +660,7 @@ private struct LocalCertificateSection: View {
     @State private var _certificateName: String?
     @State private var _hasLocalProfile = false
     @State private var _working: String?
+    @State private var _trust: InstallCheckResult = .none
     @State private var _message: String?
     @State private var _showImporter = false
     @State private var _pendingData: Data?
@@ -485,32 +668,81 @@ private struct LocalCertificateSection: View {
     @State private var _showPasswordPrompt = false
 
     private var busy: Bool { _working != nil }
+    private var _hasCertificate: Bool { _certificateName != nil }
+    private var _trusted: Bool {
+        if case .ok = _trust { return true }
+        return false
+    }
+
+    private var _status: (String, InstallReadiness, Int) {
+        if !_hasCertificate { return ("还差 3 步：创建证书、安装描述文件、信任", .pending, 0) }
+        switch _trust {
+        case .ok: return ("可以使用", .ready, 3)
+        case .checking: return ("正在检查证书…", .checking, 2)
+        case .failed: return ("证书还没被信任，见第 3 步", .problem, 2)
+        case .none: return ("还差 1 步：信任证书并检查", .pending, 2)
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            InstallSectionTitle("本机证书")
-
-            InstallCard {
-                InstallRow(icon: "globe", iconColor: .blue, title: ManifestBuilder.defaultLocalHost)
-                InstallRowDivider()
-                InstallRow(icon: "checkmark.seal", iconColor: .green, title: "证书",
-                           trailing: _certificateName ?? "未创建",
-                           trailingColor: _certificateName == nil ? .secondary : .primary)
-                InstallRowDivider()
-                InstallRow(icon: "lock.shield", iconColor: .indigo, title: "创建证书",
-                           spinner: _working == "create", disabled: busy) { createCertificate() }
-                InstallRowDivider()
-                InstallRow(icon: "doc.badge.gearshape", iconColor: .blue, title: "安装描述文件",
-                           spinner: _working == "profile", disabled: busy) { installProfile() }
-                InstallRowDivider()
-                InstallRow(icon: "square.and.arrow.down", iconColor: .blue, title: "导入证书",
-                           disabled: busy) { _showImporter = true }
-                InstallRowDivider()
-                InstallRow(icon: "checkmark.shield", iconColor: .green, title: "检查证书",
-                           spinner: _working == "check", disabled: busy) { checkCertificate() }
+        Group {
+            Section {
+                InstallStatusHeader(
+                    kind: .localCertificate,
+                    summary: "清单和安装包都在本机，不需要联网。",
+                    status: _status.0,
+                    readiness: _status.1,
+                    progress: (done: _status.2, total: 3),
+                    features: ["完全离线可用", "一次设置，长期有效"]
+                )
             }
 
-            InstallSectionFooter("首次使用需创建证书并安装描述文件，然后在「设置 › 通用 › 关于本机 › 证书信任设置」中开启信任。使用代理工具时，请为 \(ManifestBuilder.defaultLocalHost) 添加直连（DIRECT）规则。")
+            NBSection("设置步骤") {
+                InstallStepRow(
+                    index: 1,
+                    title: _hasCertificate ? "证书已就绪" : "创建证书",
+                    subtitle: _certificateName,
+                    state: _hasCertificate ? .done : .todo,
+                    spinner: _working == "create"
+                ) {
+                    createCertificate()
+                }
+                InstallStepRow(
+                    index: 2,
+                    title: "安装描述文件",
+                    subtitle: _hasCertificate ? "在「设置」中点按「安装」" : "完成第 1 步后可用",
+                    state: _hasCertificate ? (_trusted ? .done : .todo) : .locked,
+                    spinner: _working == "profile"
+                ) {
+                    installProfile()
+                }
+                InstallStepRow(
+                    index: 3,
+                    title: _trusted ? "证书已被信任" : "开启信任并检查",
+                    subtitle: _hasCertificate ? "「设置 › 通用 › 关于本机 › 证书信任设置」" : "完成前两步后可用",
+                    state: _trusted ? .done : (_hasCertificate ? .todo : .locked),
+                    spinner: _working == "check"
+                ) {
+                    checkCertificate()
+                }
+                if case .failed = _trust {
+                    InstallCheckResultRow(result: _trust)
+                }
+            } footer: {
+                Text("描述文件装好后，还要在「证书信任设置」里打开 Ksign 证书的开关，再回来点第 3 步。")
+            }
+
+            NBSection("其他") {
+                if _hasCertificate {
+                    InstallActionRow(title: "重新创建证书", systemImage: "arrow.triangle.2.circlepath", spinner: _working == "create") {
+                        createCertificate()
+                    }
+                }
+                InstallActionRow(title: "导入已有证书（.p12）", systemImage: "square.and.arrow.down", spinner: _working == "import") {
+                    _showImporter = true
+                }
+                InstallCopyRow(title: "本机域名 · 使用代理工具时请添加直连（DIRECT）规则", value: ManifestBuilder.defaultLocalHost)
+            }
         }
         .onAppear {
             Task { await refreshCertificate() }
@@ -561,7 +793,8 @@ private struct LocalCertificateSection: View {
                 InstallationService.shared.stopHosting()
                 ManifestBuilder.invalidateLoopbackHostCache()
                 await refreshCertificate()
-                _message = String.localized("证书已创建，请安装描述文件。")
+                _trust = .none
+                _message = String.localized("证书已创建，下一步：安装描述文件。")
             } catch { _message = error.localizedDescription }
         }
     }
@@ -604,6 +837,7 @@ private struct LocalCertificateSection: View {
                 InstallationService.shared.stopHosting()
                 ManifestBuilder.invalidateLoopbackHostCache()
                 await refreshCertificate()
+                _trust = .none
                 _message = String.localized("证书已导入。")
             } catch { _message = error.localizedDescription }
         }
@@ -612,6 +846,7 @@ private struct LocalCertificateSection: View {
     private func checkCertificate() {
         guard !busy else { return }
         _working = "check"
+        _trust = .checking
         Task {
             defer { _working = nil }
             do {
@@ -621,8 +856,12 @@ private struct LocalCertificateSection: View {
                 try await Task.detached(priority: .userInitiated) {
                     try certificate.validate(host: ManifestBuilder.defaultLocalHost)
                 }.value
-                _message = String.localized("证书有效，且已被系统信任。")
-            } catch { _message = error.localizedDescription }
+                _trust = .ok(String.localized("证书有效，且已被系统信任。"))
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                _trust = .failed(error.localizedDescription)
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+            }
         }
     }
 }
@@ -656,36 +895,64 @@ private struct CertificatePasswordSheet: View {
     }
 }
 
+
 // MARK: - 代理服务
 
 private struct ProxyServiceSection: View {
     @AppStorage("Feather.proxyManifestServer") private var _plistServer: String = ""
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            InstallSectionTitle("代理服务")
+    private var _trimmed: String { _plistServer.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var _valid: Bool {
+        guard let url = URL(string: _trimmed), url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return false }
+        return true
+    }
 
-            InstallCard {
+    private var _status: (String, InstallReadiness) {
+        if _trimmed.isEmpty { return ("还差 1 步：填写清单服务地址", .pending) }
+        if !_valid { return ("地址格式不对，需要 https:// 开头", .problem) }
+        return ("可以使用 · \(URL(string: _trimmed)?.host ?? _trimmed)", .ready)
+    }
+
+    var body: some View {
+        Group {
+            Section {
+                InstallStatusHeader(
+                    kind: .proxy,
+                    summary: "给已配置 Surge、Loon 等代理规则的用户，自己提供清单服务。",
+                    status: _status.0,
+                    readiness: _status.1,
+                    progress: (done: _valid ? 1 : 0, total: 1)
+                )
+            }
+
+            NBSection("第 1 步 · 清单服务") {
                 HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.13))
-                            .frame(width: 30, height: 30)
-                        Image(systemName: "link")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    TextField("清单服务地址", text: $_plistServer)
-                        .font(.system(size: 15))
+                    Image(systemName: "link")
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 22)
+                    TextField("https://your-server.example/manifest", text: $_plistServer)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if !_trimmed.isEmpty {
+                        Image(systemName: _valid ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .foregroundStyle(_valid ? Color.green : Color.red)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+            } footer: {
+                if !_trimmed.isEmpty && !_valid {
+                    Text("地址无效：请填写以 https:// 开头的完整地址。")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("系统只接受 https 的安装清单。")
+                }
             }
 
-            InstallSectionFooter("适用于已配置 Surge、Loon 等代理规则的用户。清单服务是 https 地址，返回的安装清单需指向 http://127.0.0.1:8000/<文件名>；安装包由 Ksign 在本机 8000 端口按文件名提供。")
+            NBSection("清单要怎么写") {
+                InstallCopyRow(title: "清单里的安装包地址", value: "http://127.0.0.1:8000/<文件名>")
+            } footer: {
+                Text("Ksign 会在本机 8000 端口按文件名提供安装包，你的清单服务只需返回指向这个地址的清单。")
+            }
         }
     }
 }
