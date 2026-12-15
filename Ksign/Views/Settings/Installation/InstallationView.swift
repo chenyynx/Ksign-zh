@@ -397,18 +397,18 @@ private struct LocalCertificateSection: View {
     var body: some View {
         Group {
             Section {
-                InstallValueRow(title: "证书", systemImage: "checkmark.seal",
+                InstallValueRow(title: "HTTPS 证书", systemImage: "checkmark.seal",
                                 value: _certificateName ?? "未创建")
                 InstallActionRow(title: _hasCertificate ? "重新创建证书" : "创建证书", systemImage: "lock.shield",
                                  spinner: _working == "create") { createCertificate() }
                     .disabled(busy && _working != "create")
-                InstallActionRow(title: "导入证书", systemImage: "square.and.arrow.down",
+                InstallActionRow(title: "导入 HTTPS 证书", systemImage: "square.and.arrow.down",
                                  spinner: _working == "import") { _showImporter = true }
                     .disabled(busy && _working != "import")
             } header: {
                 Text("证书")
             } footer: {
-                Text("清单和安装包都由本机提供，安装时不需要联网。首次使用请先创建证书。")
+                Text("清单和安装包都由本机通过 HTTPS 提供，安装时不需要联网。这里的证书只用于本机 HTTPS 服务，与签名证书无关。首次使用请先创建。")
             }
 
             Section {
